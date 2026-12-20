@@ -16,7 +16,7 @@ export const Users = sequelize.define<UsersInterface>(
     'Users',
     {
         id: {
-            type: DataTypes.BIGINT({ length: 20 }),
+            type: DataTypes.INTEGER,
             allowNull: false,
             autoIncrement: true,
             primaryKey: true,

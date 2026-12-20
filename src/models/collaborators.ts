@@ -14,13 +14,13 @@ export const Collaborators = sequelize.define<CollaboratorsInterface>(
     'Collaborators',
     {
         id: {
-            type: DataTypes.BIGINT({ length: 20 }),
+            type: DataTypes.INTEGER,
             allowNull: false,
             autoIncrement: true,
             primaryKey: true,
         },
-        appid: DataTypes.INTEGER({ length: 10 }),
-        uid: DataTypes.BIGINT({ length: 20 }),
+        appid: DataTypes.INTEGER,
+        uid: DataTypes.INTEGER,
         roles: DataTypes.STRING,
         created_at: DataTypes.DATE,
         updated_at: DataTypes.DATE,
@@ -34,7 +34,7 @@ export const Collaborators = sequelize.define<CollaboratorsInterface>(
 
 export async function findCollaboratorsByAppNameAndUid(uid: number, appName: string) {
     const sql =
-        'SELECT b.* FROM `apps` as a left join `collaborators` as b  on (a.id = b.appid) where a.name= :appName and b.uid = :uid and a.`deleted_at` IS NULL and b.`deleted_at` IS NULL limit 0,1';
+        'SELECT b.* FROM apps a JOIN collaborators b ON a.id = b.appid WHERE a.name = :appName AND b.uid = :uid AND a.deleted_at IS NULL AND b.deleted_at IS NULL LIMIT 1';
     const data = await sequelize.query(sql, {
         replacements: { appName, uid },
         model: Collaborators,

@@ -4,13 +4,13 @@ VERSION := $(shell node -p "require('./package.json').version")
 .PHONY: test
 test:
 	@echo "\nRunning integration tests..."
-	@mocha tests/api/init --exit
+	@mocha tests/api/init --exit --timeout 30000
 	@mocha tests/api/users tests/api/auth tests/api/account tests/api/accessKeys tests/api/apps tests/api/index --exit --recursive --timeout 30000
 
 .PHONY: coverage
 coverage:
 	@echo "\nCheck test coverage..."
-	@mocha tests/api/init --exit
+	@mocha tests/api/init --exit --timeout 30000
 	@nyc mocha tests/api/users tests/api/auth tests/api/account tests/api/accessKeys tests/api/apps tests/api/index --exit --recursive --timeout 30000
 
 .PHONY: release-docker

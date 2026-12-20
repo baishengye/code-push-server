@@ -17,3 +17,4 @@ node_modules/
 # vs code
 .history
 .idea
+.env.pg

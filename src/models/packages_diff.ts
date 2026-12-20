@@ -15,15 +15,15 @@ export const PackagesDiff = sequelize.define<PackagesDiffInterface>(
     'PackagesDiff',
     {
         id: {
-            type: DataTypes.INTEGER({ length: 10 }),
+            type: DataTypes.INTEGER,
             allowNull: false,
             autoIncrement: true,
             primaryKey: true,
         },
-        package_id: DataTypes.INTEGER({ length: 10 }),
+        package_id: DataTypes.INTEGER,
         diff_against_package_hash: DataTypes.STRING,
         diff_blob_url: DataTypes.STRING,
-        diff_size: DataTypes.INTEGER({ length: 10 }),
+        diff_size: DataTypes.INTEGER,
         created_at: DataTypes.DATE,
         updated_at: DataTypes.DATE,
     },

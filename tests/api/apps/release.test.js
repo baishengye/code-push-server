@@ -14,6 +14,19 @@ describe('api/apps/release.test.js', function () {
     var friendlyName = `Login-${Math.random()}`;
     var appName = 'Demo-ios';
     var bearerToken;
+    let downloadServer;
+
+    before(function (done) {
+        downloadServer = app.listen(0, '127.0.0.1', () => {
+            process.env.INTERNAL_DOWNLOAD_URL = `http://127.0.0.1:${downloadServer.address().port}/download`;
+            done();
+        });
+    });
+
+    after(function (done) {
+        delete process.env.INTERNAL_DOWNLOAD_URL;
+        downloadServer.close(done);
+    });
 
     before(function (done) {
         request
@@ -85,7 +98,7 @@ describe('api/apps/release.test.js', function () {
                 .attach('package', path.resolve(__dirname, './bundle.zip'))
                 .field(
                     'packageInfo',
-                    `{"appVersion": "1.0.0", "description": "test", "isMandatory": false}`,
+                    `{"appVersion": "1.0.0", "description": "test", "isMandatory": false, "rollout": 15}`,
                 )
                 .end(function (err, res) {
                     should.not.exist(err);
@@ -110,6 +123,29 @@ describe('api/apps/release.test.js', function () {
                         done();
                     }, SLEEP_TIME);
                 });
+        });
+    });
+
+    describe('release history', function () {
+        it('reports the actual rollout in deployment history', async function () {
+            const response = await request
+                .get(`/apps/${appName}/deployments/Staging/history`)
+                .set('Authorization', `Bearer ${bearerToken}`)
+                .expect(200);
+            const history = JSON.parse(response.text).history;
+            history.find(item => item.label === 'v1').rollout.should.equal(15);
+            history.find(item => item.label === 'v2').rollout.should.equal(100);
+        });
+    });
+
+    describe('delta after release', function () {
+        it('stores a downloadable delta for the second release', async function () {
+            const { PackagesDiff } = require('../../../bin/models/packages_diff');
+            const { getBlobDownloadUrl } = require('../../../bin/core/utils/common');
+            const delta = await PackagesDiff.findOne();
+            should.exist(delta);
+            const url = new URL(getBlobDownloadUrl(delta.diff_blob_url));
+            await request.get(url.pathname).expect(200);
         });
     });
 

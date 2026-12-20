@@ -12,12 +12,12 @@ export const LogReportDownload = sequelize.define<LogReportDownloadInterface>(
     'LogReportDownload',
     {
         id: {
-            type: DataTypes.BIGINT({ length: 20 }),
+            type: DataTypes.INTEGER,
             allowNull: false,
             autoIncrement: true,
             primaryKey: true,
         },
-        package_id: DataTypes.INTEGER({ length: 10 }),
+        package_id: DataTypes.INTEGER,
         client_unique_id: DataTypes.STRING,
         created_at: DataTypes.DATE,
     },

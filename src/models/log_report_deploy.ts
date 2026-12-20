@@ -15,13 +15,13 @@ export const LogReportDeploy = sequelize.define<LogReportDeployInterface>(
     'LogReportDeploy',
     {
         id: {
-            type: DataTypes.BIGINT({ length: 20 }),
+            type: DataTypes.INTEGER,
             allowNull: false,
             autoIncrement: true,
             primaryKey: true,
         },
-        status: DataTypes.INTEGER({ length: 3 }),
-        package_id: DataTypes.INTEGER({ length: 10 }),
+        status: DataTypes.INTEGER,
+        package_id: DataTypes.INTEGER,
         client_unique_id: DataTypes.STRING,
         previous_label: DataTypes.STRING,
         previous_deployment_key: DataTypes.STRING,

@@ -151,6 +151,18 @@ describe('api/index/index.test.js', function () {
                 });
         });
 
+        it('returns the promoted release through the v0.1 client API', async function () {
+            const response = await request
+                .get('/v0.1/public/codepush/update_check')
+                .query({ deployment_key: deploymentKey, app_version: '1.0.0', label: '', package_hash: '' })
+                .expect(200);
+            response.body.update_info.should.containEql({
+                is_available: true,
+                label,
+                package_hash: packageHash,
+            });
+        });
+
         it('should updateCheck successful when packageHash is newer', function (done) {
             request
                 .get(

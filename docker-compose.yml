@@ -1,13 +1,12 @@
-version: '3.7'
 services:
   server:
-    image: shmopen/code-push-server:latest
+    image: docker.1ms.run/shmopen/code-push-server:latest
     volumes:
       - data-storage:/data/storage
       - data-tmp:/data/tmp
     environment:
-      DOWNLOAD_URL: 'http://YOUR_MACHINE_IP:3000/download'
-      TOKEN_SECRET: 'YOUR_JWT_TOKEN_SECRET'
+      DOWNLOAD_URL: 'http://172.16.80.101:3000/download'
+      TOKEN_SECRET: 'dev-codepush-jwt-secret-opendingding-xK9mP2qR7nL3'
       RDS_HOST: 'mysql'
       RDS_USERNAME: 'codepush'
       RDS_PASSWORD: '123456'
@@ -22,14 +21,14 @@ services:
       - mysql
       - redis
   mysql:
-    image: mysql:latest
+    image: docker.1ms.run/library/mysql:latest
     volumes:
       - data-mysql:/var/lib/mysql
       - ./sql/codepush-all-docker.sql:/docker-entrypoint-initdb.d/codepush-all.sql
     environment:
       MYSQL_ALLOW_EMPTY_PASSWORD: 'On'
   redis:
-    image: redis:latest
+    image: docker.1ms.run/library/redis:latest
     volumes:
       - data-redis:/data
 volumes:

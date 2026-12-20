@@ -12,13 +12,13 @@ export const DeploymentsHistory = sequelize.define<DeploymentsHistoryInterface>(
     'DeploymentsHistory',
     {
         id: {
-            type: DataTypes.INTEGER({ length: 10 }),
+            type: DataTypes.INTEGER,
             allowNull: false,
             autoIncrement: true,
             primaryKey: true,
         },
-        deployment_id: DataTypes.INTEGER({ length: 10 }),
-        package_id: DataTypes.INTEGER({ length: 10 }),
+        deployment_id: DataTypes.INTEGER,
+        package_id: DataTypes.INTEGER,
         created_at: DataTypes.DATE,
     },
     {

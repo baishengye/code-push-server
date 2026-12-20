@@ -205,7 +205,7 @@ class PackageManager {
             if (isValidate) {
                 return dataCenterManager.getPackageInfo(packageHash);
             }
-            const downloadURL = getBlobDownloadUrl(blobHash);
+            const downloadURL = getBlobDownloadUrl(blobHash, true);
             return createFileFromRequest(
                 downloadURL,
                 path.join(workDirectoryPath, blobHash),
@@ -272,7 +272,7 @@ class PackageManager {
                 originDataCenter,
                 oldPackageDataCenter,
             });
-            const downloadURL = getBlobDownloadUrl(diffManifestBlobHash);
+            const downloadURL = getBlobDownloadUrl(diffManifestBlobHash, true);
             return createFileFromRequest(
                 downloadURL,
                 path.join(workDirectoryPath, diffManifestBlobHash),

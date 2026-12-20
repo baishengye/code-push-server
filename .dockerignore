@@ -1,0 +1,8 @@
+*
+!src/
+!tsconfig.json
+!package*.json
+!sql/
+!locales/
+!public/
+!views/

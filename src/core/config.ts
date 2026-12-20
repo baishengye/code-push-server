@@ -27,14 +27,13 @@ export const config = {
         // text, json
         format: process.env.LOG_FORMAT || 'text',
     },
-    // Config for database, only support mysql.
     db: {
-        username: process.env.RDS_USERNAME || 'root',
+        username: process.env.RDS_USERNAME || 'codepush',
         password: process.env.RDS_PASSWORD || 'password',
         database: process.env.RDS_DATABASE || 'codepush',
         host: process.env.RDS_HOST || '127.0.0.1',
-        port: toNumber(process.env.RDS_PORT, 3306),
-        dialect: 'mysql',
+        port: toNumber(process.env.RDS_PORT, 5432),
+        dialect: 'postgres',
         logging: false,
     },
     // Config for qiniu (http://www.qiniu.com/) cloud storage when storageType value is "qiniu".
@@ -102,6 +101,12 @@ export const config = {
         tryLoginTimes: toNumber(process.env.TRY_LOGIN_TIMES, 4),
         // create patch updates's number. default value is 3
         diffNums: toNumber(process.env.DIFF_NUMS, 3),
+        fullPackageKeys: new Set(
+            (process.env.FULL_PACKAGE_DEPLOYMENT_KEYS || '')
+                .split(',')
+                .map((key) => key.trim())
+                .filter(Boolean),
+        ),
         // data dir for caclulate diff files. it's optimization.
         dataDir: process.env.DATA_DIR || os.tmpdir(),
         // storageType which is your binary package files store. options value is ("local" | "qiniu" | "s3"| "oss" || "tencentcloud")

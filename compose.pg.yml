@@ -1,0 +1,27 @@
+services:
+  server:
+    build: .
+    environment:
+      NODE_ENV: production
+      RDS_HOST: ${RDS_HOST:?Set RDS_HOST}
+      RDS_PORT: ${RDS_PORT:-5432}
+      RDS_USERNAME: ${RDS_USERNAME:-codepush}
+      RDS_DATABASE: ${RDS_DATABASE:-codepush}
+      RDS_PASSWORD: ${RDS_PASSWORD:?Set RDS_PASSWORD}
+      REDIS_HOST: ${REDIS_HOST:?Set REDIS_HOST}
+      REDIS_PORT: ${REDIS_PORT:-6379}
+      REDIS_PASSWORD: ${REDIS_PASSWORD:-}
+      REDIS_DB: ${REDIS_DB:-0}
+      ROLLOUT_CLIENT_UNIQUE_ID_CACHE: ${ROLLOUT_CLIENT_UNIQUE_ID_CACHE:-true}
+      FULL_PACKAGE_DEPLOYMENT_KEYS: ${FULL_PACKAGE_DEPLOYMENT_KEYS:-}
+      TOKEN_SECRET: ${TOKEN_SECRET:?Set TOKEN_SECRET}
+      DOWNLOAD_URL: ${DOWNLOAD_URL:?Set DOWNLOAD_URL}
+      INTERNAL_DOWNLOAD_URL: http://127.0.0.1:3000/download
+      STORAGE_DIR: /data/storage
+      DATA_DIR: /data/tmp
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${HTTP_PORT:-3000}:3000"
+    volumes:
+      - storage:/data/storage
+volumes:
+  storage:

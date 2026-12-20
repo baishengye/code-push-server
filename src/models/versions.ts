@@ -11,7 +11,7 @@ export const Versions = sequelize.define<VersionsInterface>(
     'Versions',
     {
         id: {
-            type: DataTypes.INTEGER({ length: 10 }),
+            type: DataTypes.INTEGER,
             allowNull: false,
             autoIncrement: true,
             primaryKey: true,

@@ -71,7 +71,7 @@ class ClientManager {
         clientUniqueId: string,
         logger: Logger,
     ) {
-        if (!config.common.updateCheckCache) {
+        if (!config.common.updateCheckCache || config.common.fullPackageKeys.has(deploymentKey)) {
             return this.updateCheck(
                 deploymentKey,
                 appVersion,
@@ -240,6 +240,7 @@ class ClientManager {
                         // 尝试增量更新
                         if (
                             packageHash &&
+                            !config.common.fullPackageKeys.has(deploymentKey) &&
                             !_.isEmpty(packages) &&
                             !_.eq(_.get(packages, 'package_hash', ''), packageHash)
                         ) {

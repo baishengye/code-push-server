@@ -149,11 +149,14 @@ export async function unzipFile(zipFile: string, outputPath: string, logger: Log
     return outputPath;
 }
 
-export function getBlobDownloadUrl(blobUrl: string): string {
+export function getBlobDownloadUrl(blobUrl: string, internal = false): string {
     let fileName = blobUrl;
     const { storageType } = config.common;
-    const { downloadUrl } = config[storageType];
+    let { downloadUrl } = config[storageType];
     if (storageType === 'local') {
+        if (internal && process.env.INTERNAL_DOWNLOAD_URL) {
+            downloadUrl = process.env.INTERNAL_DOWNLOAD_URL;
+        }
         fileName = `${blobUrl.substring(0, 2).toLowerCase()}/${blobUrl}`;
     }
     if (!validator.isURL(downloadUrl)) {

@@ -1,6 +1,6 @@
 import { Logger } from 'kv-logger';
 import _ from 'lodash';
-import { Op } from 'sequelize';
+import { Op, Transaction } from 'sequelize';
 import { Deployments } from '../../models/deployments';
 import { DeploymentsVersions } from '../../models/deployments_versions';
 import { LogReportDeploy } from '../../models/log_report_deploy';
@@ -8,11 +8,11 @@ import { LogReportDownload } from '../../models/log_report_download';
 import { Packages } from '../../models/packages';
 import { PackagesDiff } from '../../models/packages_diff';
 import { PackagesMetrics } from '../../models/packages_metrics';
-import { AppError } from '../app-error';
+import { AppError, NotFound } from '../app-error';
 import { config } from '../config';
-import { DEPLOYMENT_FAILED, DEPLOYMENT_SUCCEEDED } from '../const';
+import { DEPLOYMENT_BINARY, DEPLOYMENT_FAILED, DEPLOYMENT_SUCCEEDED } from '../const';
 import { parseVersion, getBlobDownloadUrl } from '../utils/common';
-import { redisClient } from '../utils/connections';
+import { redisClient, sequelize } from '../utils/connections';
 
 const UPDATE_CHECK = 'UPDATE_CHECK';
 const CHOSEN_MAN = 'CHOSEN_MAN';
@@ -34,6 +34,15 @@ interface UpdateCheckInfo {
     updateAppVersion: boolean;
     shouldRunBinaryVersion: boolean;
     rollout: number;
+}
+
+interface DeployReport {
+    deploymentKey: string;
+    clientUniqueId: string;
+    label: string;
+    previousLabel: string;
+    previousDeploymentKey: string;
+    status: number;
 }
 
 class ClientManager {
@@ -305,70 +314,124 @@ class ClientManager {
         });
     }
 
-    reportStatusDeploy(deploymentKey: string, label, clientUniqueId: string, others) {
-        return this.getPackagesInfo(deploymentKey, label).then((packages) => {
-            const statusText = _.get(others, 'status');
-            let status = 0;
-            if (_.eq(statusText, 'DeploymentSucceeded')) {
-                status = DEPLOYMENT_SUCCEEDED;
-            } else if (_.eq(statusText, 'DeploymentFailed')) {
-                status = DEPLOYMENT_FAILED;
-            }
-            const packageId = packages.id;
-            const previousDeploymentKey = _.get(others, 'previousDeploymentKey');
-            const previousLabel = _.get(others, 'previousLabelOrAppVersion');
-            if (status > 0) {
-                return Promise.all([
-                    LogReportDeploy.create({
-                        package_id: packageId,
-                        client_unique_id: clientUniqueId,
-                        previous_label: previousLabel,
-                        previous_deployment_key: previousDeploymentKey,
-                        status,
-                    }),
-                    PackagesMetrics.findOne({ where: { package_id: packageId } }).then(
-                        (metrics) => {
-                            if (_.isEmpty(metrics)) {
-                                return undefined;
-                            }
-                            if (_.eq(status, DEPLOYMENT_SUCCEEDED)) {
-                                return metrics.increment(['installed', 'active'], { by: 1 });
-                            }
-                            return metrics.increment(['installed', 'failed'], { by: 1 });
-                        },
-                    ),
-                ]).then(() => {
-                    if (previousDeploymentKey && previousLabel) {
-                        return Deployments.findOne({
-                            where: { deployment_key: previousDeploymentKey },
-                        })
-                            .then((dep) => {
-                                if (_.isEmpty(dep)) {
-                                    return undefined;
-                                }
-                                return Packages.findOne({
-                                    where: { deployment_id: dep.id, label: previousLabel },
-                                }).then((p) => {
-                                    if (_.isEmpty(p)) {
-                                        return undefined;
-                                    }
-                                    return PackagesMetrics.findOne({
-                                        where: { package_id: p.id },
-                                    });
-                                });
-                            })
-                            .then((metrics) => {
-                                if (metrics) {
-                                    return metrics.decrement('active');
-                                }
-                                return undefined;
-                            });
-                    }
-                    return undefined;
-                });
-            }
-            return undefined;
+    private async lockDevice(appid: number, clientUniqueId: string, transaction: Transaction) {
+        // Serialize even the first report. Hash collisions only cause extra waiting,
+        // since the subsequent lookup uses the complete device ID.
+        await sequelize.query('SELECT pg_advisory_xact_lock($1::integer, hashtext($2))', {
+            bind: [appid, clientUniqueId],
+            transaction,
         });
+        return LogReportDeploy.findOne({
+            where: {
+                appid,
+                client_unique_id: clientUniqueId,
+                status: [DEPLOYMENT_BINARY, DEPLOYMENT_SUCCEEDED],
+            },
+            order: [['id', 'DESC']],
+            transaction,
+        });
+    }
+
+    reportStatusDeploy(report: DeployReport) {
+        const { deploymentKey, label, clientUniqueId, status } = report;
+        return sequelize.transaction(async (transaction) => {
+            const deployment = await Deployments.findOne({
+                where: { deployment_key: deploymentKey },
+                transaction,
+            });
+            if (!deployment) throw new NotFound('Deployment not found');
+            const { appid } = deployment;
+            const target =
+                status === DEPLOYMENT_BINARY
+                    ? null
+                    : await Packages.findOne({
+                          where: { deployment_id: deployment.id, label },
+                          transaction,
+                      });
+            if (!target && status !== DEPLOYMENT_BINARY) throw new NotFound('Package not found');
+
+            // Anonymous reports can count attempts, but cannot own or transfer an active device.
+            let activeId = 0;
+            if (clientUniqueId) {
+                const current = await this.lockDevice(appid, clientUniqueId, transaction);
+                activeId = current?.package_id ?? 0;
+
+                if (status === DEPLOYMENT_FAILED) {
+                    const retry = await LogReportDeploy.findOne({
+                        where: {
+                            appid,
+                            client_unique_id: clientUniqueId,
+                            package_id: target.id,
+                        },
+                        order: [['id', 'DESC']],
+                        transaction,
+                    });
+                    if (retry?.status === DEPLOYMENT_FAILED) return;
+                } else if (activeId === (target?.id ?? 0)) {
+                    return;
+                } else if (target && activeId > target.id) {
+                    // A CLI rollback creates a new release. An older success for the same
+                    // deployment and binary range can arrive after a newer success on retry.
+                    const active = await Packages.findByPk(activeId, { transaction });
+                    if (
+                        active?.deployment_id === target.deployment_id &&
+                        active.deployment_version_id === target.deployment_version_id
+                    ) {
+                        return;
+                    }
+                }
+            } else if (!target) {
+                return;
+            }
+
+            await LogReportDeploy.create(
+                {
+                    appid,
+                    package_id: target?.id ?? 0,
+                    client_unique_id: clientUniqueId,
+                    previous_label: report.previousLabel,
+                    previous_deployment_key: report.previousDeploymentKey,
+                    status,
+                },
+                { transaction },
+            );
+
+            // The device history owns the old count. A client-supplied previous label
+            // might be absent, stale, a binary version or belong to a different app.
+            await this.updateDeployMetrics(
+                status === DEPLOYMENT_FAILED ? 0 : activeId,
+                target?.id ?? 0,
+                status,
+                !!clientUniqueId,
+                transaction,
+            );
+        });
+    }
+
+    private async updateDeployMetrics(
+        oldId: number,
+        targetId: number,
+        status: number,
+        identified: boolean,
+        transaction: Transaction,
+    ) {
+        // Two devices may switch deployments in opposite directions. Lock in a fixed order.
+        const rows = await PackagesMetrics.findAll({
+            where: { package_id: [oldId, targetId].filter(Boolean) },
+            order: [['package_id', 'ASC']],
+            lock: transaction.LOCK.UPDATE,
+            transaction,
+        });
+        const old = rows.find((row) => row.package_id === oldId);
+        const target = rows.find((row) => row.package_id === targetId);
+        if (targetId && !target) throw new Error('Missing deployment metrics');
+        if (old && old.active > 0) await old.decrement('active', { transaction });
+        if (target) {
+            const counters: ('installed' | 'failed' | 'active')[] = ['installed'];
+            if (status === DEPLOYMENT_FAILED) counters.push('failed');
+            else if (identified) counters.push('active');
+            await target.increment(counters, { transaction });
+        }
     }
 }
 

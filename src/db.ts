@@ -9,7 +9,7 @@ import { passwordHashSync, randToken } from './core/utils/security';
 
 const args = yargs
     .command('init', '初始化已创建的 PostgreSQL 数据库')
-    .command('upgrade', '检查 PostgreSQL 数据库版本')
+    .command('upgrade', '升级 PostgreSQL 数据库并校正活跃设备数')
     .option('dbname', { default: config.db.database })
     .option('dbhost', { default: config.db.host })
     .option('dbport', { default: config.db.port })
@@ -18,6 +18,10 @@ const args = yargs
     .demandCommand(1, 1)
     .strict()
     .parseSync();
+
+function readSql(filename: string) {
+    return fs.readFileSync(path.resolve(__dirname, '../sql', filename), 'utf8');
+}
 
 async function main() {
     const client = new Client({
@@ -34,16 +38,21 @@ async function main() {
         const schema = await client.query("SELECT to_regclass('versions') AS name");
         if (schema.rows[0].name) {
             const result = await client.query('SELECT version FROM versions WHERE type = 1');
-            if (result.rows[0]?.version !== CURRENT_DB_VERSION) {
-                throw new Error('Unsupported PostgreSQL schema version. Migration required.');
+            const version = result.rows[0]?.version;
+            if (version === '0.5.0' && args._[0] === 'upgrade') {
+                await client.query(readSql('postgres-0.5.1.sql'));
+                await client.query('UPDATE versions SET version = $1 WHERE type = 1', [
+                    CURRENT_DB_VERSION,
+                ]);
+            } else if (version !== CURRENT_DB_VERSION) {
+                throw new Error('Unexpected PostgreSQL schema version. Use upgrade for 0.5.0.');
             }
         } else {
             if (args._[0] !== 'init') throw new Error('Run init first.');
             const password = process.env.ADMIN_PASSWORD;
             if (!password) throw new Error('ADMIN_PASSWORD is required for initial setup.');
-            await client.query(
-                fs.readFileSync(path.resolve(__dirname, '../sql/postgres.sql'), 'utf8'),
-            );
+            await client.query(readSql('postgres.sql'));
+            await client.query(readSql('postgres-0.5.1.sql'));
             await client.query(
                 'INSERT INTO users (username, password, email, identical, ack_code, created_at) VALUES ($1, $2, $3, $4, $5, NOW())',
                 [

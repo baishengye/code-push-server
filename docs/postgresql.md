@@ -1,6 +1,6 @@
 # PostgreSQL + Redis 部署
 
-适用于 mysql-2-pgsql 分支的全新数据库。保留原 MySQL 脚本供历史版本参考，不能直接导入 PostgreSQL。原 docker-compose.yml 使用上游 MySQL 镜像，请显式指定本分支的 Compose 文件。
+适用于 mysql-2-pgsql 分支的全新数据库和已有的 PostgreSQL 0.5.0 版表结构。保留原 MySQL 脚本供历史版本参考，不能直接导入 PostgreSQL。原 docker-compose.yml 使用上游 MySQL 镜像，请显式指定本分支的 Compose 文件。
 
 ## 连接已有服务
 
@@ -35,7 +35,28 @@ compose_pg up -d server
 compose_pg logs server
 ```
 
-初始账号为 admin，可在 init 时加 -e ADMIN_EMAIL=... 。重复 init 保留已有账号和数据。upgrade 目前只检查 PostgreSQL 基线版本 0.5.0，遇到其他版本会拒绝继续。备份数据库时同步备份 storage 卷。
+初始账号为 admin，可在 init 时加 -e ADMIN_EMAIL=... 。新库执行 `init` 会直接建立 0.5.1 版表结构。同版本重复执行保留已有账号和数据。
+
+## 从 0.5.0 升级到 0.5.1
+
+先备份 PostgreSQL 和 storage 卷，并确认部署文件在持久卷中。迁移会扫描部署日志并建索引，请预留维护时间。沿用原 Compose 项目名和环境变量，停止所有旧版 Server 实例，保留数据库与 Redis。以下命令使用上面的 `compose_pg` 函数。
+
+```bash
+compose_pg build server
+compose_pg stop server
+compose_pg run --rm --no-deps server node bin/db.js upgrade
+compose_pg up -d --no-deps server
+compose_pg logs server
+```
+
+确认升级输出 `PostgreSQL schema ready: 0.5.1` 后再启动新版。升级在一个事务中执行，失败会回滚，重复执行不会重复计数。升级成功后若需退回旧版 Server，请配套恢复升级前的数据库备份。
+
+### 统计口径
+
+- `active` 统计最近一次确认成功使用该 OTA 包的设备，无法判断实时在线状态或已卸载的设备。每个应用内，同一个 `client_unique_id` 最多归属一个发布号，跨部署切换也会转移计数。不同应用独立统计。
+- 成功启动才转移计数。下载、启动失败和失败重试不会扣减上一可用版本。SDK 上报启动内置包后清除该设备的 OTA 归属。没有设备标识的上报只统计安装和失败尝试。
+- 两个上报接口兼容下划线和驼峰字段。上一次发布号和部署 Key 仅用于追溯。按应用和设备串行处理，日志与计数在同一事务提交。请保留 `log_report_deploy` 中每台设备最近的有效状态记录。
+- [迁移脚本](../sql/postgres-0.5.1.sql) 根据历史日志重建 `active`，保留 `installed`、`failed`、`downloaded`。历史上缺失的设备标识和未上报的状态无法补算。可用 `code-push deployment history <应用名> <部署名> --format json` 核对每个发布号的 `metrics.active` 和部署的 `metrics.totalActive`。
 
 ## Harmony 图片资源
 

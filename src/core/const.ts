@@ -24,6 +24,7 @@ export const IS_MANDATORY_NO = 0;
 export const IS_DISABLED_YES = 1;
 export const IS_DISABLED_NO = 0;
 
+export const DEPLOYMENT_BINARY = 0;
 export const DEPLOYMENT_SUCCEEDED = 1;
 export const DEPLOYMENT_FAILED = 2;
 
@@ -32,4 +33,4 @@ export const RELEASE_METHOD_UPLOAD = 'Upload';
 
 export const DIFF_MANIFEST_FILE_NAME = 'hotcodepush.json';
 
-export const CURRENT_DB_VERSION = '0.5.0';
+export const CURRENT_DB_VERSION = '0.5.1';

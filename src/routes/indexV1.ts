@@ -2,6 +2,7 @@ import express from 'express';
 import { AppError } from '../core/app-error';
 import { Req } from '../core/middleware';
 import { clientManager } from '../core/services/client-manager';
+import { reportDeploy } from './report-deploy';
 
 // routes for latest code push client
 export const indexV1Router = express.Router();
@@ -120,34 +121,4 @@ indexV1Router.post(
     },
 );
 
-indexV1Router.post(
-    '/report_status/deploy',
-    (
-        req: Req<
-            void,
-            {
-                client_unique_id: string;
-                label: string;
-                deployment_key: string;
-            },
-            void
-        >,
-        res,
-    ) => {
-        const { logger, body } = req;
-        logger.info('report_status/deploy', { body: JSON.stringify(body) });
-        const { client_unique_id: clientUniqueId, label, deployment_key: deploymentKey } = body;
-        clientManager
-            .reportStatusDeploy(deploymentKey, label, clientUniqueId, req.body)
-            .catch((err) => {
-                if (err instanceof AppError) {
-                    logger.info('report_status/deploy failed', {
-                        error: err.message,
-                    });
-                } else {
-                    logger.error(err);
-                }
-            });
-        res.send('OK');
-    },
-);
+indexV1Router.post('/report_status/deploy', reportDeploy);

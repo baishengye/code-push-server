@@ -3,6 +3,7 @@ import { sequelize } from '../core/utils/connections';
 
 interface LogReportDeployInterface extends Model {
     id: number;
+    appid: number;
     status: number;
     package_id: number;
     client_unique_id: string;
@@ -20,6 +21,7 @@ export const LogReportDeploy = sequelize.define<LogReportDeployInterface>(
             autoIncrement: true,
             primaryKey: true,
         },
+        appid: DataTypes.INTEGER,
         status: DataTypes.INTEGER,
         package_id: DataTypes.INTEGER,
         client_unique_id: DataTypes.STRING,

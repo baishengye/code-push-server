@@ -3,6 +3,7 @@ import { AppError } from '../core/app-error';
 import { i18n } from '../core/i18n';
 import { checkToken, Req } from '../core/middleware';
 import { clientManager } from '../core/services/client-manager';
+import { reportDeploy } from './report-deploy';
 
 export const indexRouter = express.Router();
 
@@ -110,39 +111,7 @@ indexRouter.post(
     },
 );
 
-indexRouter.post(
-    '/reportStatus/deploy',
-    (
-        req: Req<
-            void,
-            {
-                clientUniqueId: string;
-                label: string;
-                deploymentKey: string;
-            },
-            void
-        >,
-        res,
-    ) => {
-        const { logger, body } = req;
-        logger.info('reportStatus/deploy', {
-            body: JSON.stringify(body),
-        });
-        const { clientUniqueId, label, deploymentKey } = body;
-        clientManager
-            .reportStatusDeploy(deploymentKey, label, clientUniqueId, req.body)
-            .catch((err) => {
-                if (err instanceof AppError) {
-                    logger.info('reportStatus/deploy failed', {
-                        error: err.message,
-                    });
-                } else {
-                    logger.error(err);
-                }
-            });
-        res.send('OK');
-    },
-);
+indexRouter.post('/reportStatus/deploy', reportDeploy);
 
 indexRouter.get('/authenticated', checkToken, (req, res) => {
     return res.send({ authenticated: true });

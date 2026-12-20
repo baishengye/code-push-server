@@ -10,7 +10,7 @@ WORKDIR /app
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/bin ./bin
 COPY package.json ./
-COPY sql/postgres.sql ./sql/postgres.sql
+COPY sql/postgres*.sql ./sql/
 COPY locales ./locales
 COPY public ./public
 COPY views ./views

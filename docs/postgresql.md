@@ -35,7 +35,7 @@ compose_pg up -d server
 compose_pg logs server
 ```
 
-初始账号为 admin，可在 init 时加 -e ADMIN_EMAIL=... 。新库执行 `init` 会直接建立 0.5.1 版表结构。同版本重复执行保留已有账号和数据。
+本分支首次初始化的默认账号为 `admin`。未设置 `ADMIN_PASSWORD` 时使用测试密码 `123456`。建议在非隔离环境显式设置强密码。可在初始化时传入 `-e ADMIN_EMAIL=...`。新库执行 `init` 会直接建立 0.5.1 版表结构。同版本重复执行保留已有账号和数据。
 
 ## 从 0.5.0 升级到 0.5.1
 
@@ -77,12 +77,11 @@ export DOWNLOAD_URL=http://127.0.0.1:13000/download
 compose_local() { docker compose -p codepush-local -f compose.pg.yml -f compose.local.yml "$@"; }
 compose_local up -d --wait postgres redis
 compose_local build server
-read -rs -p 'Initial admin password: ' ADMIN_PASSWORD
-export ADMIN_PASSWORD
-compose_local run --rm -e ADMIN_PASSWORD server node bin/db.js init
-unset ADMIN_PASSWORD
+compose_local run --rm server node bin/db.js init
 compose_local up -d server
 ```
+
+如需同时支持局域网和本机 USB 转发，指定网卡的 `BIND_ADDRESS`、`HTTP_PORT=13000` 和局域网 `DOWNLOAD_URL`，在 Compose 命令中追加 `-f compose.lan.yml`。同一容器会监听两个主机地址。仅从 `127.0.0.1:13000` 检查更新的 SDK 会收到回环下载链接。
 
 请保存首次生成的 RDS_PASSWORD 和 TOKEN_SECRET 以便重启。使用 compose_local down 停止，保留数据卷。只运行本地数据库时只需 up postgres redis。宿主机可运行以下集成测试，每次创建独立的测试数据库，需要 CREATEDB 权限。只使用测试 Redis，不清空其他库。
 

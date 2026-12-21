@@ -1,16 +1,16 @@
-extends common
-
-block content
-  .site-notice react native / cordova #{__('hot update server')}
-  h1(style="text-align: center;")= title
-  p(style="text-align: center;") Welcome to #{title}
-  .site-notice
-    a.btn.btn-primary(href="/tokens" type="button") #{__('Obtain')} token
-    a.btn.btn-primary.col-md-offset-1(href="/auth/password" type="button") #{__('Change Password')}
-    a#logoutBtn.btn.btn-primary.col-md-offset-1(href="#" type="button") #{__('Logout')}
-
-block js
-  script().
-    ensureLogin();
-
-    $('#logoutBtn').on('click', logout);
+doctype html
+html(lang="zh-CN")
+  head
+    meta(charset="utf-8")
+    meta(name="viewport" content="width=device-width, initial-scale=1")
+    meta(name="referrer" content="no-referrer")
+    meta(http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'")
+    title CodePush · 发布控制台
+    link(rel="icon" href="/console/mark.svg")
+    link(rel="stylesheet" href="/console/style.css")
+    script(type="module" src="/console/app.js")
+  body(data-registration=showRegister ? 'true' : 'false')
+    #app
+      noscript 请开启 JavaScript 以使用 CodePush 控制台
+    dialog#modal(aria-labelledby="modal-title")
+    #toast(role="status" aria-live="polite")

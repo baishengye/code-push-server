@@ -1,0 +1,7 @@
+# Overlay for a single server reachable by both USB port forwarding and the LAN.
+services:
+  server:
+    environment:
+      LOOPBACK_DOWNLOAD_URL: http://127.0.0.1:${HTTP_PORT:-13000}/download
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-13000}:3000"

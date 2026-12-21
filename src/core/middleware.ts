@@ -16,6 +16,7 @@ export interface Req<P = Record<string, string>, B = any, Q = Record<string, str
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     extends Request<P, any, B, Partial<Q>> {
     users: UsersInterface;
+    authMethod: 'accessKey' | 'session';
     logger: Logger;
 }
 
@@ -110,7 +111,7 @@ export function checkToken(req: Req, res: Res, next: NextFunction) {
         } else {
             authType = 1;
         }
-    } else if (authArr[0] === 'Basic') {
+    } else if (authArr[0] === 'Basic' && authArr[1]) {
         authType = 2;
         const b = Buffer.from(authArr[1], 'base64');
         const user = _.split(b.toString(), ':');
@@ -124,13 +125,16 @@ export function checkToken(req: Req, res: Res, next: NextFunction) {
     } else if (authToken && authType === 2) {
         checkTokenResult = checkAccessToken(authToken);
     } else {
-        res.send(new Unauthorized(`Auth type not supported.`));
+        // Legacy clients expect the error code inside JSON for malformed credentials.
+        if (req.get('Authorization')) res.send(new Unauthorized('Auth type not supported.'));
+        else res.status(401).send('Unauthorized');
         return;
     }
 
     checkTokenResult
         .then((users) => {
             req.users = users;
+            req.authMethod = authType === 1 ? 'accessKey' : 'session';
             next();
         })
         .catch((e) => {

@@ -10,6 +10,8 @@ import {
     IOS_NAME,
     ANDROID,
     ANDROID_NAME,
+    HARMONY,
+    HARMONY_NAME,
     WINDOWS,
     WINDOWS_NAME,
     CORDOVA,
@@ -119,6 +121,8 @@ class AppManager {
                                 os = IOS_NAME;
                             } else if (info.os === ANDROID) {
                                 os = ANDROID_NAME;
+                            } else if (info.os === HARMONY) {
+                                os = HARMONY_NAME;
                             } else if (info.os === WINDOWS) {
                                 os = WINDOWS_NAME;
                             }

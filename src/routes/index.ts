@@ -1,14 +1,16 @@
 import express from 'express';
 import { AppError } from '../core/app-error';
+import { config } from '../core/config';
 import { i18n } from '../core/i18n';
 import { checkToken, Req } from '../core/middleware';
 import { clientManager } from '../core/services/client-manager';
+import { clientDownloadUrl } from '../core/utils/common';
 import { reportDeploy } from './report-deploy';
 
 export const indexRouter = express.Router();
 
 indexRouter.get('/', (req, res) => {
-    res.render('index', { title: 'CodePushServer' });
+    res.render('index', { showRegister: config.common.allowRegistration });
 });
 
 indexRouter.get('/tokens', (req, res) => {
@@ -64,7 +66,8 @@ indexRouter.get(
 
                 delete rs.packageId;
                 delete rs.rollout;
-                res.send({ updateInfo: rs });
+                const downloadUrl = clientDownloadUrl(rs.downloadUrl, req.get('host'));
+                res.send({ updateInfo: { ...rs, downloadUrl, downloadURL: downloadUrl } });
             })
             .catch((e) => {
                 if (e instanceof AppError) {

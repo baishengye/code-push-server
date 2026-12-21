@@ -49,8 +49,13 @@ async function main() {
             }
         } else {
             if (args._[0] !== 'init') throw new Error('Run init first.');
-            const password = process.env.ADMIN_PASSWORD;
-            if (!password) throw new Error('ADMIN_PASSWORD is required for initial setup.');
+            // This branch uses the documented bootstrap account only for a new database.
+            const password = process.env.ADMIN_PASSWORD || '123456';
+            if (!process.env.ADMIN_PASSWORD) {
+                process.stderr.write(
+                    'Using default admin credentials. Change them before public deployment.\n',
+                );
+            }
             await client.query(readSql('postgres.sql'));
             await client.query(readSql('postgres-0.5.1.sql'));
             await client.query(

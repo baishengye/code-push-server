@@ -18,7 +18,7 @@ describe('PostgreSQL test database', function () {
             await client.end();
         }
         execFileSync(process.execPath, ['bin/db.js', 'init'], {
-            env: { ...process.env, ADMIN_EMAIL: 'lisong2010@gmail.com', ADMIN_PASSWORD: '123456' },
+            env: { ...process.env, ADMIN_EMAIL: 'lisong2010@gmail.com', ADMIN_PASSWORD: '' },
             stdio: 'inherit',
         });
     });

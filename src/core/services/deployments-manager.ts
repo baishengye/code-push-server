@@ -17,8 +17,21 @@ import { sequelize } from '../utils/connections';
 import { randToken } from '../utils/security';
 
 class DeploymentsManager {
-    getAllPackageIdsByDeploymentsId(deploymentsId: number) {
-        return Packages.findAll({ where: { deployment_id: deploymentsId } });
+    async getDeploymentMetrics(deploymentId: number) {
+        const packages = await Packages.findAll({
+            attributes: ['id', 'label'],
+            where: { deployment_id: deploymentId },
+        });
+        const labels = new Map(packages.map((pkg) => [pkg.id, pkg.label]));
+        const metrics = await PackagesMetrics.findAll({
+            where: { package_id: Array.from(labels.keys()) },
+        });
+        return Object.fromEntries(
+            metrics.map(({ package_id: packageId, active, downloaded, failed, installed }) => [
+                labels.get(packageId),
+                { active, downloaded, failed, installed },
+            ]),
+        );
     }
 
     existDeloymentName(appId: number, name: string) {
@@ -163,7 +176,9 @@ class DeploymentsManager {
             manifestBlobUrl: getBlobDownloadUrl(packageVersion.packageInfo.manifest_blob_url),
             diffPackageMap: packageVersion.packageDiffMap,
             releaseMethod: packageVersion.packageInfo.release_method,
-            uploadTime: moment(packageVersion.packageInfo.updated_at).valueOf(),
+            uploadTime: moment(
+                packageVersion.packageInfo.created_at ?? packageVersion.packageInfo.updated_at,
+            ).valueOf(),
             originalLabel: packageVersion.packageInfo.original_label,
             originalDeployment: packageVersion.packageInfo.original_deployment,
             label: packageVersion.packageInfo.label,
@@ -198,10 +213,11 @@ class DeploymentsManager {
             });
     }
 
-    getDeploymentHistory(deploymentId) {
+    getDeploymentHistory(deploymentId: number, offset = 0) {
         return DeploymentsHistory.findAll({
             where: { deployment_id: deploymentId },
             order: [['id', 'desc']],
+            offset,
             limit: 15,
         })
             .then((history) => {

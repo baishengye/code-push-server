@@ -9,6 +9,8 @@ import {
     IOS_NAME,
     ANDROID,
     ANDROID_NAME,
+    HARMONY,
+    HARMONY_NAME,
     WINDOWS,
     WINDOWS_NAME,
     REACT_NATIVE,
@@ -206,39 +208,7 @@ appsRouter.get(
                     });
             })
             .then((deploymentInfo) => {
-                return deploymentsManager.getAllPackageIdsByDeploymentsId(deploymentInfo.id);
-            })
-            .then((packagesInfos) => {
-                return packagesInfos.reduce(
-                    (prev, v) => {
-                        return prev.then((result) => {
-                            return packageManager
-                                .getMetricsbyPackageId(v.get('id'))
-                                .then((metrics) => {
-                                    if (metrics) {
-                                        result[v.get('label')] = {
-                                            active: metrics.get('active'),
-                                            downloaded: metrics.get('downloaded'),
-                                            failed: metrics.get('failed'),
-                                            installed: metrics.get('installed'),
-                                        };
-                                    }
-                                    return result;
-                                });
-                        });
-                    },
-                    Promise.resolve(
-                        {} as Record<
-                            string,
-                            {
-                                active: number;
-                                downloaded: number;
-                                failed: number;
-                                installed: number;
-                            }
-                        >,
-                    ),
-                );
+                return deploymentsManager.getDeploymentMetrics(deploymentInfo.id);
             })
             .then((rs) => {
                 logger.info('get deployment metrics success', {
@@ -292,7 +262,11 @@ appsRouter.get(
                     });
             })
             .then((deploymentInfo) => {
-                return deploymentsManager.getDeploymentHistory(deploymentInfo.id);
+                const offset = Number(req.query.offset ?? 0);
+                if (!Number.isSafeInteger(offset) || offset < 0) {
+                    throw new AppError('Invalid history offset');
+                }
+                return deploymentsManager.getDeploymentHistory(deploymentInfo.id, offset);
             })
             .then((rs) => {
                 logger.info('get deployment history success', {
@@ -683,7 +657,7 @@ appsRouter.post(
     (
         req: Req<
             { appName: string; sourceDeploymentName: string; destDeploymentName: string },
-            { packageInfo: unknown }
+            { packageInfo?: Record<string, unknown> }
         >,
         res,
         next,
@@ -719,9 +693,7 @@ appsRouter.post(
                         return [sourceDeploymentInfo, destDeploymentInfo];
                     })
                     .then(([sourceDeploymentInfo, destDeploymentInfo]) => {
-                        const promoteParams = _.get(body, 'packageInfo', {});
-                        // TODO: define packageInfo interface in packageManager
-                        _.set(promoteParams as any, 'promoteUid', uid);
+                        const promoteParams = { ...body.packageInfo, promoteUid: uid };
                         return packageManager
                             .promotePackage(
                                 sourceDeploymentInfo,
@@ -1207,10 +1179,12 @@ appsRouter.post(
             os = IOS;
         } else if (osName === _.toLower(ANDROID_NAME)) {
             os = ANDROID;
+        } else if (osName === _.toLower(HARMONY_NAME)) {
+            os = HARMONY;
         } else if (osName === _.toLower(WINDOWS_NAME)) {
             os = WINDOWS;
         } else {
-            res.status(406).send('Please input os [iOS|Android|Windows]!');
+            res.status(406).send('Please input os [iOS|Android|Harmony|Windows]!');
             return;
         }
         const platformName = _.toLower(body.platform);

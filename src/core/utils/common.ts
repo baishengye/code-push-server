@@ -165,6 +165,22 @@ export function getBlobDownloadUrl(blobUrl: string, internal = false): string {
     return `${downloadUrl}/${fileName}`;
 }
 
+// Use only configured download origins. Never reflect the Host header into a download URL.
+// Apply after cache lookup so LAN and USB clients can share update metadata safely.
+export function clientDownloadUrl(downloadUrl: string, host: string | undefined) {
+    const local = config.local.loopbackDownloadUrl;
+    if (!local || !downloadUrl || config.common.storageType !== 'local') return downloadUrl;
+    const loopback = new URL(local);
+    const base = config.local.downloadUrl;
+    if (
+        loopback.hostname !== '127.0.0.1' ||
+        host !== loopback.host ||
+        !downloadUrl.startsWith(`${base}/`)
+    )
+        return downloadUrl;
+    return local + downloadUrl.slice(base.length);
+}
+
 export function diffCollectionsSync(
     collection1: Record<string, string>,
     collection2: Record<string, string>,

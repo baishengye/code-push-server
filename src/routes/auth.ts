@@ -59,8 +59,9 @@ authRouter.post(
                     uid: users.id,
                 });
                 return jwt.sign(
-                    { uid: users.id, hash: md5(users.ack_code), expiredIn: 7200 },
+                    { uid: users.id, hash: md5(users.ack_code) },
                     config.jwt.tokenSecret,
+                    { expiresIn: 7200 },
                 );
             })
             .then((token) => {

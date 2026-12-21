@@ -1,6 +1,7 @@
 import express from 'express';
 import _ from 'lodash';
 import { AppError } from '../core/app-error';
+import { config } from '../core/config';
 import { checkToken, Req } from '../core/middleware';
 import { accountManager } from '../core/services/account-manager';
 import { Users } from '../models/users';
@@ -11,17 +12,29 @@ usersRouter.get('/', checkToken, (req: Req, res) => {
     res.send({ title: 'CodePushServer' });
 });
 
+function requireRegistration(
+    _req: express.Request,
+    res: express.Response,
+    next: express.NextFunction,
+) {
+    if (!config.common.allowRegistration) {
+        res.status(403).send({ status: 'ERROR', message: '当前服务器已关闭自助注册' });
+        return;
+    }
+    next();
+}
+
 usersRouter.post(
     '/',
+    requireRegistration,
     (
         req: Req<
-            void,
+            Record<string, string>,
             {
                 email: string;
                 token: string;
                 password: string;
-            },
-            void
+            }
         >,
         res,
         next,
@@ -30,7 +43,7 @@ usersRouter.post(
         const email = _.trim(body.email);
         const token = _.trim(body.token);
         const password = _.trim(body.password);
-        logger.info('try register account', { email, token });
+        logger.info('try register account', { email });
         return accountManager
             .checkRegisterCode(email, token)
             .then(() => {
@@ -73,29 +86,34 @@ usersRouter.get('/exists', (req: Req<void, void, { email: string }>, res, next) 
         });
 });
 
-usersRouter.post('/registerCode', (req: Req<void, { email: string }, void>, res, next) => {
-    const { logger, body } = req;
-    const { email } = body;
-    logger.info('try send register code', { email });
-    return accountManager
-        .sendRegisterCode(email)
-        .then(() => {
-            logger.info('send register code success', { email });
-            res.send({ status: 'OK' });
-        })
-        .catch((e) => {
-            if (e instanceof AppError) {
-                logger.info('send register code error', { email, error: e.message });
-                res.send({ status: 'ERROR', message: e.message });
-            } else {
-                next(e);
-            }
-        });
-});
+usersRouter.post(
+    '/registerCode',
+    requireRegistration,
+    (req: Req<Record<string, string>, { email: string }>, res, next) => {
+        const { logger, body } = req;
+        const { email } = body;
+        logger.info('try send register code', { email });
+        return accountManager
+            .sendRegisterCode(email)
+            .then(() => {
+                logger.info('send register code success', { email });
+                res.send({ status: 'OK' });
+            })
+            .catch((e) => {
+                if (e instanceof AppError) {
+                    logger.info('send register code error', { email, error: e.message });
+                    res.send({ status: 'ERROR', message: e.message });
+                } else {
+                    next(e);
+                }
+            });
+    },
+);
 
 usersRouter.get(
     '/registerCode/exists',
-    (req: Req<void, void, { email: string; token: string }>, res, next) => {
+    requireRegistration,
+    (req: Req<Record<string, string>, void, { email: string; token: string }>, res, next) => {
         const { query } = req;
         const email = _.trim(query.email);
         const token = _.trim(query.token);

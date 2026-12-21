@@ -82,6 +82,8 @@ export const config = {
             process.env.LOCAL_DOWNLOAD_URL ||
             process.env.DOWNLOAD_URL ||
             'http://127.0.0.1:3000/download',
+        // Optional second host binding for USB reverse forwarding to the same server.
+        loopbackDownloadUrl: process.env.LOOPBACK_DOWNLOAD_URL,
         // public static download spacename.
         public: '/download',
     },

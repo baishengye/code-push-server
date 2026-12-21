@@ -2,6 +2,7 @@ import express from 'express';
 import { AppError } from '../core/app-error';
 import { Req } from '../core/middleware';
 import { clientManager } from '../core/services/client-manager';
+import { clientDownloadUrl } from '../core/utils/common';
 import { reportDeploy } from './report-deploy';
 
 // routes for latest code push client
@@ -62,7 +63,7 @@ indexV1Router.get(
 
                 res.send({
                     update_info: {
-                        download_url: rs.downloadUrl,
+                        download_url: clientDownloadUrl(rs.downloadUrl, req.get('host')),
                         description: rs.description,
                         is_available: rs.isAvailable,
                         is_disabled: rs.isDisabled,

@@ -19,6 +19,9 @@ import { PackagesDiff } from '../../models/packages_diff';
 import { PackagesMetrics } from '../../models/packages_metrics';
 import { AppError } from '../app-error';
 import {
+    ANDROID,
+    HARMONY,
+    IOS,
     DIFF_MANIFEST_FILE_NAME,
     IS_DISABLED_NO,
     IS_DISABLED_YES,
@@ -44,11 +47,28 @@ import { randToken, uploadPackageType } from '../utils/security';
 import { uploadFileToStorage } from '../utils/storage';
 import { dataCenterManager } from './datacenter-manager';
 
-class PackageManager {
-    getMetricsbyPackageId(packageId) {
-        return PackagesMetrics.findOne({ where: { package_id: packageId } });
-    }
+const bundleEntries = new Map([
+    [ANDROID, 'index.android.bundle'],
+    [HARMONY, 'bundle.harmony.js'],
+    [IOS, 'main.jsbundle'],
+]);
 
+// CLI-created Harmony apps used the Android OS identifier. The web form specifies
+// the expected root entry while older CLI releases keep their original ZIP layouts.
+function checkBundleEntry(directory: string, appOS: number, bundleName?: string) {
+    if (appOS !== HARMONY && bundleName == null) return;
+    const expected = bundleName ?? bundleEntries.get(appOS);
+    const legacyHarmony = appOS === ANDROID && expected === bundleEntries.get(HARMONY);
+    if (!expected || (!legacyHarmony && expected !== bundleEntries.get(appOS))) {
+        throw new AppError('更新包与应用平台不匹配');
+    }
+    const entry = fs.lstatSync(path.join(directory, expected), { throwIfNoEntry: false });
+    if (!entry?.isFile() || entry.size === 0) {
+        throw new AppError(`ZIP 根目录缺少有效的 ${expected}，请检查平台和打包目录`);
+    }
+}
+
+class PackageManager {
     findPackageInfoByDeploymentIdAndLabel(deploymentId, label) {
         return Packages.findOne({ where: { deployment_id: deploymentId, label } });
     }
@@ -80,11 +100,17 @@ class PackageManager {
                     return;
                 }
 
-                logger.debug('parseReqFile is ok');
-                resolve({
-                    packageInfo: JSON.parse(fields.packageInfo as string),
-                    package: files.package as formidable.File,
-                });
+                const file = files.package as formidable.File;
+                try {
+                    const packageInfo = JSON.parse(fields.packageInfo as string);
+                    if (typeof packageInfo?.appVersion !== 'string') {
+                        throw new AppError('请填写目标原生版本');
+                    }
+                    resolve({ packageInfo, package: file });
+                } catch {
+                    deleteFolderSync(file.filepath);
+                    reject(new AppError('发布参数格式错误，请检查目标原生版本'));
+                }
             });
         });
     }
@@ -430,16 +456,9 @@ class PackageManager {
                 return uploadPackageType(directoryPath).then((type) => {
                     return Apps.findByPk(appId).then((appInfo) => {
                         if (type > 0 && appInfo.os > 0 && appInfo.os !== type) {
-                            const e = new AppError('it must be publish it by ios type');
-                            logger.debug(e);
-                            throw e;
-                        } else {
-                            // 不验证
-                            logger.debug(`Unknown package type:`, {
-                                type,
-                                os: appInfo.os,
-                            });
+                            throw new AppError('更新包与应用平台不匹配');
                         }
+                        checkBundleEntry(directoryPath, appInfo.os, packageInfo.bundleName);
                         return blobHash;
                     });
                 });

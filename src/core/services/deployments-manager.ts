@@ -171,11 +171,18 @@ class DeploymentsManager {
             rollout: packageVersion.packageInfo.rollout,
             appVersion: packageVersion.deploymentsVersions.app_version,
             packageHash: packageVersion.packageInfo.package_hash,
-            blobUrl: getBlobDownloadUrl(packageVersion.packageInfo.blob_url),
+            blobUrl: packageVersion.packageInfo.blob_url
+                ? getBlobDownloadUrl(packageVersion.packageInfo.blob_url)
+                : '',
             size: packageVersion.packageInfo.size,
-            manifestBlobUrl: getBlobDownloadUrl(packageVersion.packageInfo.manifest_blob_url),
+            manifestBlobUrl: packageVersion.packageInfo.manifest_blob_url
+                ? getBlobDownloadUrl(packageVersion.packageInfo.manifest_blob_url)
+                : '',
             diffPackageMap: packageVersion.packageDiffMap,
             releaseMethod: packageVersion.packageInfo.release_method,
+            isCurrentForVersion:
+                packageVersion.deploymentsVersions.current_package_id ===
+                packageVersion.packageInfo.id,
             uploadTime: moment(
                 packageVersion.packageInfo.created_at ?? packageVersion.packageInfo.updated_at,
             ).valueOf(),

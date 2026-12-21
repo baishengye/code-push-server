@@ -112,15 +112,41 @@ describe('Console ZIP releases', function () {
             config.common.allowRegistration = previous;
         }
     });
-    async function bundle(entry) {
+    async function bundle(...entries) {
         const zip = new ZipFile();
         const chunks = [];
         zip.outputStream.on('data', (data) => chunks.push(data));
-        zip.addBuffer(Buffer.from('console.log("test")'), entry);
+        for (const entry of entries) zip.addBuffer(Buffer.from('console.log("test")'), entry);
         zip.end();
         await once(zip.outputStream, 'end');
         return Buffer.concat(chunks);
     }
+    it('accepts a single Harmony CLI entry and rejects layouts the SDK cannot resolve', async function () {
+        const name = 'Console-Harmony-CLI';
+        await request
+            .post('/apps')
+            .set('Authorization', admin)
+            .send({ name, os: 'Harmony', platform: 'React-Native' })
+            .expect(200);
+        async function publish(status, ...entries) {
+            await request
+                .post('/apps/' + name + '/deployments/Staging/release')
+                .set('Authorization', admin)
+                .field('packageInfo', JSON.stringify({ appVersion: '1.1.0' }))
+                .attach('package', await bundle(...entries), 'package.zip')
+                .expect(status);
+        }
+        try {
+            await publish(406, 'outer/inner/bundle.harmony.js');
+            await publish(406, 'bundle.harmony.js', 'ota/index.harmony.bundle');
+            await publish(406, 'ota/bundle.harmony.js', 'other/bundle.harmony.js');
+            await publish(406, '__MACOSX/bundle.harmony.js');
+            await publish(200, 'ota/bundle.harmony.js', 'ota/__packages/icon.png');
+            await publish(200, 'next/index.harmony.bundle');
+        } finally {
+            await request.delete('/apps/' + name).set('Authorization', admin).expect(200);
+        }
+    });
     for (const [os, entry] of [
         ['Harmony', 'bundle.harmony.js'],
         ['Android', 'index.android.bundle'],

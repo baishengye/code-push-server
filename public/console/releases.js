@@ -33,19 +33,27 @@ function stats(metrics = {}) {
         )
         .join('')}</div>`;
 }
+const isRestore = (pkg) => pkg.releaseMethod === 'RestoreBinary';
+const canRestore = (pkg) => pkg.isCurrentForVersion && !isRestore(pkg);
+const restoreButton = (pkg) =>
+    canRestore(pkg) ? btn('restore-binary', '恢复内置版本', 'phone', 'link', pkg.label) : '';
 function source(pkg) {
+    if (isRestore(pkg)) return '撤回 ' + pkg.originalLabel + ' · 恢复内置版本';
     if (pkg.releaseMethod === 'Rollback') return '回滚自 ' + pkg.originalLabel;
     if (pkg.releaseMethod === 'Promote')
         return '来自 ' + pkg.originalDeployment + ' ' + pkg.originalLabel;
     return '上传发布';
 }
 function status(pkg) {
+    if (isRestore(pkg)) return badge('恢复内置版本', 'amber');
     if (pkg.isDisabled) return badge('已停用', 'gray');
     return pkg.rollout < 100 ? badge('灰度中', 'amber') : badge('全量发布', 'green');
 }
 function canRollback(pkg, latest) {
     return (
         latest &&
+        !isRestore(pkg) &&
+        !(isRestore(latest) && pkg.label === latest.originalLabel) &&
         pkg.appVersion === latest.appVersion &&
         pkg.packageHash !== latest.packageHash &&
         !pkg.isDisabled
@@ -66,11 +74,21 @@ export function overview(state) {
             '选择包含 JS Bundle 和资源文件的 ZIP，发布到 ' + dep.name + '。',
             btn('publish', '发布首个版本', 'upload', 'primary'),
         )}</section>`;
-    return `<section class="current">
+    const current = isRestore(pkg)
+        ? `<section class="current">
+        <div class="current-top"><div class="version">
+        <div class="line"><h2>${esc(pkg.label)}</h2>${status(pkg)}
+        <span class="muted">原生版本 ${esc(pkg.appVersion)}</span></div>
+        <p class="description">已停止分发 ${esc(
+            pkg.originalLabel,
+        )}。支持恢复的设备同步后，将在重启时使用安装包中的 JS。</p>
+        <small>${time(pkg.uploadTime)} · ${esc(pkg.releasedBy)}</small></div>
+        </div></section>`
+        : `<section class="current">
         <div class="current-top"><div class="version">
             <div class="line"><h2>${esc(pkg.label)}</h2>${status(pkg)}${
-        pkg.isMandatory ? badge('强制更新', 'amber') : ''
-    }<span class="muted">原生版本 ${esc(pkg.appVersion)}</span></div>
+              pkg.isMandatory ? badge('强制更新', 'amber') : ''
+          }<span class="muted">原生版本 ${esc(pkg.appVersion)}</span></div>
             <p class="description">${esc(pkg.description || '暂无发布说明')}</p>
             <small>${esc(source(pkg))} · ${time(pkg.uploadTime)} · ${size(pkg.size)}</small></div>
             <div class="rollout"><div class="line between"><span>发布比例</span>${btn(
@@ -81,11 +99,12 @@ export function overview(state) {
                 pkg.label,
             )}</div>
             ${bar(pkg)}${
-        deployments.length > 1 && !pkg.isDisabled
-            ? btn('promote', '推广至其他环境', 'arrow', 'link', pkg.label)
-            : ''
-    }</div>
-        </div>${stats(metrics[pkg.label])}</section>
+              deployments.length > 1 && !pkg.isDisabled
+                  ? btn('promote', '推广至其他环境', 'arrow', 'link', pkg.label)
+                  : ''
+          }${restoreButton(pkg)}</div>
+        </div>${stats(metrics[pkg.label])}</section>`;
+    return `${current}
         <section class="history"><div class="section-title"><h2>发布历史</h2>
         <label class="search">${icon(
             'search',
@@ -113,14 +132,18 @@ export function records({ history, dep, metrics, hasMore }, search = '') {
                 pkg.description || '暂无说明',
             )}</div><small>${time(pkg.uploadTime)}</small></td>
             <td>${esc(pkg.appVersion)}<small class="mono">${esc(
-                pkg.packageHash.slice(0, 9),
+                isRestore(pkg) ? '内置 JS' : pkg.packageHash.slice(0, 9),
             )}</small></td>
-            <td>${pkg.isDisabled ? status(pkg) : bar(pkg)}${
+            <td>${isRestore(pkg) || pkg.isDisabled ? status(pkg) : bar(pkg)}${
                 pkg.isMandatory ? '<small>强制更新</small>' : ''
             }</td>
-            <td>${count.active ?? 0} / ${count.installed ?? 0}<small>失败 ${
-                count.failed ?? 0
-            }</small></td>
+            <td>${
+                isRestore(pkg)
+                    ? '—'
+                    : `${count.active ?? 0} / ${count.installed ?? 0}<small>失败 ${
+                          count.failed ?? 0
+                      }</small>`
+            }</td>
             <td><div class="actions">${btn('details', '详情', null, 'link', pkg.label)}
             ${
                 canRollback(pkg, dep.package)
@@ -168,6 +191,18 @@ const releaseOptions = (data) => ({
     isDisabled: !!data.isDisabled,
 });
 function details(state, pkg) {
+    if (isRestore(pkg)) {
+        return modal(
+            '恢复内置版本 · ' + pkg.label,
+            `
+            ${destination(state.app, state.dep.name)}
+            <p>原生版本 ${esc(pkg.appVersion)} · 撤回 ${esc(pkg.originalLabel)}</p>
+            <p>${pkg.isCurrentForVersion ? '当前生效' : '已被后续发布替代'} · ${time(
+                pkg.uploadTime,
+            )} · ${esc(pkg.releasedBy)}</p>
+            <p class="note">此记录没有更新包。设备启动内置 JS 并成功上报后，原热更新包的活跃数会相应减少。</p>`,
+        );
+    }
     const url = /^https?:\/\//i.test(pkg.blobUrl)
         ? `<a href="${esc(pkg.blobUrl)}" download rel="noreferrer">下载 ZIP</a>`
         : '';
@@ -197,7 +232,7 @@ function details(state, pkg) {
         )}</dd></dl>
         ${stats(state.metrics[pkg.label])}
         <div class="line wrap">${url}${
-            state.history.find((p) => p.appVersion === pkg.appVersion)?.label === pkg.label
+            pkg.isCurrentForVersion
                 ? btn('edit-release', '调整灰度', 'settings', 'link', pkg.label)
                 : ''
         }
@@ -205,7 +240,7 @@ function details(state, pkg) {
             canRollback(pkg, state.dep.package)
                 ? btn('rollback', '回滚到此版本', 'rollback', 'link', pkg.label)
                 : ''
-        }</div>`,
+        }${restoreButton(pkg)}</div>`,
     );
 }
 function publish({ app, dep }, done) {
@@ -289,6 +324,30 @@ export function releaseAction(action, state, id, done) {
     const url = deployUrl(app, dep.name);
     if (action === 'publish') return publish(state, done);
     if (action === 'details') return details(state, pkg);
+    if (action === 'restore-binary' && pkg?.label === id && canRestore(pkg)) {
+        return modal(
+            '恢复内置版本',
+            `${destination(app, dep.name)}
+            <h3>撤回 ${esc(pkg.label)} · 原生版本 ${esc(pkg.appVersion)}</h3>
+            <p class="warning">影响该版本范围内所有匹配设备，包括未命中当前灰度的设备。同步时会清除已安装和待生效的热更新，重启后使用内置 JS。</p>
+            <p>旧客户端只能停止获取此包。恢复指令将持续生效，直至为该范围发布其他可用版本。</p>
+            ${field(
+                '请输入发布号 ' + pkg.label + ' 确认',
+                input('label', '', 'required autocomplete="off"'),
+            )}
+            ${confirmProduction(dep.name)}`,
+            '确认恢复',
+            async (data) => {
+                if (data.label.trim() !== pkg.label) throw new Error('发布号不匹配');
+                await api(url + '/restore-binary', 'POST', {
+                    appVersion: pkg.appVersion,
+                    label: pkg.label,
+                });
+                done('已发布恢复指令，等待设备同步并重启');
+            },
+            true,
+        );
+    }
     if (action === 'edit-release') {
         modal(
             '调整发布策略 · ' + pkg.label,

@@ -62,6 +62,25 @@ Place the image directories produced by Metro next to `bundle.harmony.js`. If th
 
 For example, `v1` contains JS `2.1.0` and `v2` contains JS `2.1.1`. Rolling back `v2` to `v1` with no intervening releases yields **`v3` running JS `2.1.0`**. The native version stays the same.
 
+### Restore the bundled JS
+
+This action works even after the first successful OTA. An app owner or collaborator can select **恢复内置版本** on the current release or in the details of the latest release for a native version range. Check the app, deployment and range, then type the current label. Production also requires a confirmation checkbox.
+
+The authenticated management endpoint accepts the exact target range and current label. For example, the following request withdraws `v3` for native version `1.1.0`.
+
+```http
+POST /apps/DeviceAndroid/deployments/Staging/restore-binary
+Authorization: Bearer <access-token>
+Content-Type: application/json
+
+{"label":"v3","appVersion":"1.1.0"}
+```
+
+- The server rejects stale or duplicate requests. A successful request creates a `RestoreBinary` history entry, for example `v4`. It has no ZIP, cannot be edited or promoted, and cannot serve as a rollback target. No database migration is required.
+- The instruction covers **every matching device** in this deployment and native version range, including devices on earlier OTAs outside the latest rollout. While it is active, the server withholds previous packages and rejects republishing the withdrawn content. Publish a corrected package to resume updates.
+- For clients with an OTA, `update_check` returns `should_run_binary_version=true` and `is_available=false`. **The running JS must support this instruction**, as the updated `@itc/hotfix` does. Older SDKs see no update and keep their installed OTA.
+- A compatible client clears installed and pending OTAs on sync. The next launch uses the JS bundled with the installed app. The old package's active count drops when the device reports that launch. Offline devices must sync to receive the instruction.
+
 ### Publish with the CLI
 
 Use [`@shm-open/code-push-cli`](https://github.com/shm-open/code-push-cli) 2.6.5. Set `SERVER` to your server root URL. Follow the browser sign-in prompt and supply the Access Key to the CLI. Skip `login` if already signed in. Change `APP` to switch platforms.
@@ -80,7 +99,7 @@ code-push deployment history "$APP" Staging --format json
 
 This example publishes a 10% rollout to Android `Staging`. Set `OTA_DIR` to the **unpacked directory** containing the bundle and assets. In OpenOA, use the printed archive path without its final `.zip` suffix.
 
-CLI 2.6.5 creates the archive and preserves the top-level directory. For new Harmony apps, upload a ZIP with the entry at its root through the web console.
+CLI 2.6.5 creates the archive and preserves the top-level directory. For Harmony, release the directory containing `bundle.harmony.js` and its assets. The server and current Harmony SDK require exactly one nonempty entry at the root or one directory below it. The CLI path also accepts `index.harmony.bundle`. Web uploads still require `bundle.harmony.js` at the ZIP root.
 
 ```bash
 APP=DeviceAndroid

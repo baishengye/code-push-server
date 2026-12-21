@@ -1,6 +1,4 @@
-import _ from 'lodash';
 import { DataTypes, Model } from 'sequelize';
-import { AppError } from '../core/app-error';
 import { sequelize } from '../core/utils/connections';
 
 interface DeploymentsInterface extends Model {
@@ -39,20 +37,3 @@ export const Deployments = sequelize.define<DeploymentsInterface>(
         paranoid: true,
     },
 );
-
-export function generateDeploymentsLabelId(deploymentId: number) {
-    return sequelize.transaction((t) => {
-        return Deployments.findByPk(deploymentId, {
-            transaction: t,
-            lock: t.LOCK.UPDATE,
-        }).then((data) => {
-            if (_.isEmpty(data)) {
-                throw new AppError('does not find deployment');
-            }
-            data.label_id += 1;
-            return data.save({ transaction: t }).then((d) => {
-                return d.label_id;
-            });
-        });
-    });
-}

@@ -32,6 +32,7 @@ export const DEPLOYMENT_FAILED = 2;
 
 export const RELEASE_METHOD_PROMOTE = 'Promote';
 export const RELEASE_METHOD_UPLOAD = 'Upload';
+export const RELEASE_METHOD_RESTORE = 'RestoreBinary';
 
 export const DIFF_MANIFEST_FILE_NAME = 'hotcodepush.json';
 

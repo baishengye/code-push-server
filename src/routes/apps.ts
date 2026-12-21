@@ -763,6 +763,53 @@ appsRouter.post(
     },
 );
 
+// 恢复内置包按指定部署及原生版本范围生效，旧客户端只会收到无更新。
+appsRouter.post(
+    '/:appName/deployments/:deploymentName/restore-binary',
+    checkToken,
+    async (req: Req<{ appName: string; deploymentName: string }>, res, next) => {
+        const { params, logger, users } = req;
+        const { appVersion, label } = req.body || {};
+        if (
+            typeof appVersion !== 'string' ||
+            !appVersion ||
+            appVersion.length > 100 ||
+            typeof label !== 'string' ||
+            !/^v[0-9]{1,19}$/.test(label)
+        ) {
+            res.status(400).send('需要提供原生版本和当前发布号');
+            return;
+        }
+        try {
+            const member = await accountManager.collaboratorCan(users.id, params.appName, logger);
+            const dep = await deploymentsManager.findDeloymentByName(
+                params.deploymentName,
+                member.appid,
+                logger,
+            );
+            if (!dep) throw new AppError('找不到部署环境');
+            const release = await packageManager.restoreBinary(
+                dep.id,
+                appVersion,
+                label,
+                users.id,
+                logger,
+            );
+            logger.info('restore binary', {
+                uid: users.id,
+                deploymentId: dep.id,
+                appVersion,
+                label,
+                release: release.label,
+            });
+            res.send({ label: release.label, appVersion, originalLabel: label });
+        } catch (error) {
+            if (error instanceof AppError) res.status(406).send(error.message);
+            else next(error);
+        }
+    },
+);
+
 function rollbackCb(
     req: Req<{ appName: string; deploymentName: string; label?: string }>,
     res,

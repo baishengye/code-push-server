@@ -62,6 +62,25 @@ pnpm oa:code-push:ios-staging 1.1.0 --dry-run
 
 例如 `v1` 运行 JS `2.1.0`，`v2` 运行 JS `2.1.1`。从 `v2` 回滚到 `v1` 后，若中间没有其他发布，设备同步后显示 **`v3` 和 JS `2.1.0`**。原生版本保持不变。
 
+### 恢复安装包内置版本
+
+即使只有首个热更新包，也可以让设备回到当前安装包自带的 JS。应用所有者或协作者在当前发布卡片或指定原生版本范围的最新发布详情中选择「恢复内置版本」，核对应用、部署环境及版本范围后，输入当前发布号。Production 需额外勾选确认。
+
+也可使用带访问令牌的管理接口。以下示例假设当前发布号为 `v3`，其目标原生版本为 `1.1.0`。版本范围必须与发布记录完全一致。
+
+```http
+POST /apps/DeviceAndroid/deployments/Staging/restore-binary
+Authorization: Bearer <access-token>
+Content-Type: application/json
+
+{"label":"v3","appVersion":"1.1.0"}
+```
+
+- 服务端检查当前发布号，拒绝过期或重复的请求。成功时新增一条 `RestoreBinary` 记录，例如 `v4`。没有 ZIP，不能调整灰度、推广或作为历史回滚目标。无需迁移数据库。
+- 指令对该部署和原生版本范围内的**全部匹配设备**生效，包括运行更早热更新的设备。恢复期间，该范围停止提供旧包，并拒绝重新发布刚撤回的相同内容。发布修正后的包可继续升级。
+- 对有 OTA 的客户端，`update_check` 返回 `should_run_binary_version=true` 和 `is_available=false`。**当前运行的客户端 JS 必须支持此指令**，例如集成新版 `@itc/hotfix`。旧 SDK 只会看到无更新，已安装的 OTA 仍会保留。
+- 设备同步后清理已安装和待生效的 OTA，重启后运行内置 JS。收到内置版本的启动上报后，旧包的活跃数才会减少。未联网或尚未同步的设备不会立即恢复。
+
 ### 使用 CLI
 
 使用配套的 [`@shm-open/code-push-cli`](https://github.com/shm-open/code-push-cli) 2.6.5。将 `SERVER` 换为实际服务根地址。按终端提示在浏览器登录并把 Access Key 交给 CLI。已有会话可跳过 `login`，切换平台只需更换 `APP`。
@@ -80,7 +99,7 @@ code-push deployment history "$APP" Staging --format json
 
 以下示例向 Android 的 `Staging` 发布 10% 灰度包。`OTA_DIR` 指向包含入口和资源的**解压目录**。OpenOA 可直接使用打包输出的「本地归档」路径，去掉末尾的 `.zip`。
 
-CLI 2.6.5 会自行压缩并保留顶层目录名。新建的 Harmony 应用会校验根目录入口，请通过 Web 上传 ZIP。
+CLI 2.6.5 会自行压缩并保留顶层目录名。Harmony 应用可直接发布含 `bundle.harmony.js` 和同级资源的目录。服务端和当前 Harmony SDK 要求根目录或一层子目录中只有一个非空入口，另支持入口名 `index.harmony.bundle`。通过 Web 上传时仍须将 `bundle.harmony.js` 放在 ZIP 根目录。
 
 ```bash
 APP=DeviceAndroid

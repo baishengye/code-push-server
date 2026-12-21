@@ -310,7 +310,7 @@ document.addEventListener('click', async (event) => {
         if (action === 'more') return await more(button);
         if (action === 'copy-hash')
             return await copy(state.history.find((pkg) => pkg.label === id).packageHash);
-        if (['publish', 'details', 'rollback', 'promote', 'edit-release'].includes(action)) {
+        if (['publish', 'details', 'rollback', 'promote', 'edit-release', 'restore-binary'].includes(action)) {
             return releaseAction(action, state, id, done);
         }
         await manageAction(action, state, id, done, logout);

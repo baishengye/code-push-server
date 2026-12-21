@@ -47,6 +47,7 @@ indexV1Router.get(
                 logger,
             )
             .then((rs) => {
+                res.set('Cache-Control', 'no-store');
                 // 灰度检测
                 return clientManager
                     .chosenMan(rs.packageId, rs.rollout, clientUniqueId)

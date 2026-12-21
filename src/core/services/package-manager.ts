@@ -7,11 +7,11 @@ import { Request } from 'express';
 import formidable from 'formidable';
 import { Logger } from 'kv-logger';
 import _ from 'lodash';
-import { Op } from 'sequelize';
+import { Op, Transaction } from 'sequelize';
 import slash from 'slash';
 import yazl from 'yazl';
 import { Apps } from '../../models/apps';
-import { Deployments, generateDeploymentsLabelId } from '../../models/deployments';
+import { Deployments } from '../../models/deployments';
 import { DeploymentsHistory } from '../../models/deployments_history';
 import { DeploymentsVersions } from '../../models/deployments_versions';
 import { Packages, PackagesInterface } from '../../models/packages';
@@ -28,6 +28,7 @@ import {
     IS_MANDATORY_NO,
     IS_MANDATORY_YES,
     RELEASE_METHOD_PROMOTE,
+    RELEASE_METHOD_RESTORE,
     RELEASE_METHOD_UPLOAD,
 } from '../const';
 import {
@@ -53,14 +54,47 @@ const bundleEntries = new Map([
     [IOS, 'main.jsbundle'],
 ]);
 
-// CLI-created Harmony apps used the Android OS identifier. The web form specifies
-// the expected root entry while older CLI releases keep their original ZIP layouts.
+// Harmony CodePushUpdateManager.resolveBundlePath accepts exactly one entry.
+// The CLI keeps the top-level directory. Web uploads declare bundleName at the root.
+function checkHarmonyBundle(directory: string, rootEntry?: string) {
+    const folders = [''];
+    fs.readdirSync(directory, { withFileTypes: true }).forEach((item) => {
+        if (
+            item.isDirectory() &&
+            !item.name.startsWith('.') &&
+            !item.name.includes('..') &&
+            item.name !== '__MACOSX'
+        ) {
+            folders.push(item.name);
+        }
+    });
+    const matches: { name: string; size: number }[] = [];
+    folders.forEach((folder) => {
+        ['bundle.harmony.js', 'index.harmony.bundle'].forEach((file) => {
+            const name = path.join(folder, file);
+            const stat = fs.lstatSync(path.join(directory, name), { throwIfNoEntry: false });
+            if (stat?.isFile()) matches.push({ name, size: stat.size });
+        });
+    });
+    if (matches.length !== 1 || matches[0].size === 0) {
+        throw new AppError('Harmony 更新包需在根目录或一层子目录中包含唯一且非空的 JS 入口');
+    }
+    if (rootEntry && matches[0].name !== rootEntry) {
+        throw new AppError(`ZIP 根目录缺少有效的 ${rootEntry}，请检查平台和打包目录`);
+    }
+}
+
+// CLI-created Harmony apps used the Android OS identifier.
 function checkBundleEntry(directory: string, appOS: number, bundleName?: string) {
     if (appOS !== HARMONY && bundleName == null) return;
     const expected = bundleName ?? bundleEntries.get(appOS);
     const legacyHarmony = appOS === ANDROID && expected === bundleEntries.get(HARMONY);
     if (!expected || (!legacyHarmony && expected !== bundleEntries.get(appOS))) {
         throw new AppError('更新包与应用平台不匹配');
+    }
+    if (appOS === HARMONY || legacyHarmony) {
+        checkHarmonyBundle(directory, bundleName);
+        return;
     }
     const entry = fs.lstatSync(path.join(directory, expected), { throwIfNoEntry: false });
     if (!entry?.isFile() || entry.size === 0) {
@@ -159,6 +193,62 @@ class PackageManager {
         });
     }
 
+    private async checkRestore(
+        version: { id: number; current_package_id: number },
+        releaseMethod: string,
+        originalLabel: string,
+        packageHash: string,
+        transaction: Transaction,
+    ) {
+        const current = version.current_package_id
+            ? await Packages.findByPk(version.current_package_id, { transaction })
+            : null;
+        if (releaseMethod === RELEASE_METHOD_RESTORE) {
+            if (
+                !current ||
+                current.label !== originalLabel ||
+                current.release_method === RELEASE_METHOD_RESTORE
+            ) {
+                throw new AppError('该原生版本的发布记录已变化，请刷新后重试');
+            }
+        } else if (current?.release_method === RELEASE_METHOD_RESTORE) {
+            const withdrawn = await Packages.findOne({
+                where: { deployment_version_id: version.id, label: current.original_label },
+                transaction,
+            });
+            if (withdrawn?.package_hash === packageHash) {
+                throw new AppError('此包已撤回，请发布修复后的内容或选择其他可用版本');
+            }
+        }
+    }
+
+    restoreBinary(
+        deploymentId: number,
+        appVersion: string,
+        label: string,
+        uid: number,
+        logger: Logger,
+    ) {
+        const [valid, min, max] = validatorVersion(appVersion);
+        if (!valid || !/^v[0-9]+$/.test(label)) throw new AppError('请确认目标原生版本及发布号');
+        return this.createPackage(
+            deploymentId,
+            appVersion,
+            '',
+            '',
+            '',
+            {
+                releaseMethod: RELEASE_METHOD_RESTORE,
+                releaseUid: uid,
+                originalLabel: label,
+                description: '恢复安装包内置版本',
+                min_version: min,
+                max_version: max,
+            },
+            logger,
+        );
+    }
+
     createPackage(
         deploymentId,
         appVersion,
@@ -177,52 +267,59 @@ class PackageManager {
         const originalLabel = params.originalLabel || '';
         const isDisabled = params.isDisabled || 0;
         const originalDeployment = params.originalDeployment || '';
-        return generateDeploymentsLabelId(deploymentId).then((labelId) => {
-            return sequelize.transaction((t) => {
-                return this.createDeploymentsVersionIfNotExist(
-                    deploymentId,
-                    appVersion,
-                    params.min_version,
-                    params.max_version,
-                    t,
-                    logger,
-                ).then((deploymentsVersions) => {
-                    return Packages.create(
-                        {
-                            deployment_version_id: deploymentsVersions.id,
-                            deployment_id: deploymentId,
-                            description,
-                            package_hash: packageHash,
-                            blob_url: blobHash,
-                            size,
-                            manifest_blob_url: manifestHash,
-                            release_method: releaseMethod,
-                            label: `v${labelId}`,
-                            released_by: releaseUid,
-                            is_mandatory: isMandatory,
-                            is_disabled: isDisabled,
-                            rollout,
-                            original_label: originalLabel,
-                            original_deployment: originalDeployment,
-                        },
-                        { transaction: t },
-                    ).then((packages) => {
-                        deploymentsVersions.set('current_package_id', packages.id);
-                        return Promise.all([
-                            deploymentsVersions.save({ transaction: t }),
-                            Deployments.update(
-                                { last_deployment_version_id: deploymentsVersions.id },
-                                { where: { id: deploymentId }, transaction: t },
-                            ),
-                            PackagesMetrics.create({ package_id: packages.id }, { transaction: t }),
-                            DeploymentsHistory.create(
-                                { deployment_id: deploymentId, package_id: packages.id },
-                                { transaction: t },
-                            ),
-                        ]).then(() => packages);
-                    });
-                });
+        // 发布与恢复共用一把部署行锁。核对页面上的发布号、分配新号和切换版本必须一起提交。
+        return sequelize.transaction(async (transaction) => {
+            const deployment = await Deployments.findByPk(deploymentId, {
+                transaction,
+                lock: transaction.LOCK.UPDATE,
             });
+            if (!deployment) throw new AppError('找不到部署环境');
+            const version = await this.createDeploymentsVersionIfNotExist(
+                deploymentId,
+                appVersion,
+                params.min_version,
+                params.max_version,
+                transaction,
+                logger,
+            );
+            await this.checkRestore(
+                version,
+                releaseMethod,
+                originalLabel,
+                packageHash,
+                transaction,
+            );
+            deployment.label_id += 1;
+            const pkg = await Packages.create(
+                {
+                    deployment_version_id: version.id,
+                    deployment_id: deploymentId,
+                    description,
+                    package_hash: packageHash,
+                    blob_url: blobHash,
+                    size,
+                    manifest_blob_url: manifestHash,
+                    release_method: releaseMethod,
+                    label: `v${deployment.label_id}`,
+                    released_by: releaseUid,
+                    is_mandatory: isMandatory,
+                    is_disabled: isDisabled,
+                    rollout,
+                    original_label: originalLabel,
+                    original_deployment: originalDeployment,
+                },
+                { transaction },
+            );
+            version.set('current_package_id', pkg.id);
+            deployment.set('last_deployment_version_id', version.id);
+            await version.save({ transaction });
+            await deployment.save({ transaction });
+            await PackagesMetrics.create({ package_id: pkg.id }, { transaction });
+            await DeploymentsHistory.create(
+                { deployment_id: deploymentId, package_id: pkg.id },
+                { transaction },
+            );
+            return pkg;
         });
     }
 
@@ -356,6 +453,7 @@ class PackageManager {
                 where: {
                     deployment_version_id: originalPackage.deployment_version_id,
                     id: { [Op.lt]: packageId },
+                    release_method: { [Op.ne]: RELEASE_METHOD_RESTORE },
                 },
                 order: [['id', 'desc']],
                 limit: num,
@@ -364,6 +462,7 @@ class PackageManager {
                 where: {
                     deployment_version_id: originalPackage.deployment_version_id,
                     id: { [Op.lt]: packageId },
+                    release_method: { [Op.ne]: RELEASE_METHOD_RESTORE },
                 },
                 order: [['id', 'asc']],
                 limit: 2,
@@ -537,6 +636,9 @@ class PackageManager {
                 if (!packageInfo) {
                     throw new AppError(`packageInfo not found`);
                 }
+                if (packageInfo.release_method === RELEASE_METHOD_RESTORE) {
+                    throw new AppError('恢复内置版本指令不可编辑，请发布新包');
+                }
                 if (!_.isNull(appVersion)) {
                     const versionInfo = validatorVersion(appVersion);
                     if (!versionInfo[0]) {
@@ -551,12 +653,23 @@ class PackageManager {
                         }),
                         DeploymentsVersions.findByPk(packageInfo.deployment_version_id),
                     ])
-                        .then(([v1, v2]) => {
+                        .then(async ([v1, v2]) => {
                             if (v1 && !_.eq(v1.id, v2.id)) {
                                 throw new AppError(`${appVersion} already exist.`);
                             }
                             if (!v2) {
                                 throw new AppError(`packages not found.`);
+                            }
+                            if (
+                                v2.app_version !== appVersion &&
+                                (await Packages.count({
+                                    where: {
+                                        deployment_version_id: v2.id,
+                                        release_method: RELEASE_METHOD_RESTORE,
+                                    },
+                                }))
+                            ) {
+                                throw new AppError('不能更改存在恢复记录的原生版本范围');
                             }
                             return DeploymentsVersions.update(
                                 {
@@ -644,6 +757,9 @@ class PackageManager {
                 });
         })
             .then(([sourcePack, deploymentsVersions]) => {
+                if (sourcePack.release_method === RELEASE_METHOD_RESTORE) {
+                    throw new AppError('恢复指令仅限当前部署，不能推广');
+                }
                 const appFinalVersion = appVersion || deploymentsVersions.app_version;
                 logger.debug('sourcePack', sourcePack);
                 logger.debug('deploymentsVersions', deploymentsVersions);
@@ -750,8 +866,9 @@ class PackageManager {
                     if (currentPackageInfo && rollbackPackageInfos.length > 0) {
                         for (let i = rollbackPackageInfos.length - 1; i >= 0; i -= 1) {
                             if (
+                                rollbackPackageInfos[i].release_method !== RELEASE_METHOD_RESTORE &&
                                 rollbackPackageInfos[i].package_hash !==
-                                currentPackageInfo.package_hash
+                                    currentPackageInfo.package_hash
                             ) {
                                 return rollbackPackageInfos[i];
                             }

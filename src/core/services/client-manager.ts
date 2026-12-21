@@ -2,7 +2,10 @@ import { Logger } from 'kv-logger';
 import _ from 'lodash';
 import { Op, Transaction } from 'sequelize';
 import { Deployments } from '../../models/deployments';
-import { DeploymentsVersions } from '../../models/deployments_versions';
+import {
+    DeploymentsVersions,
+    DeploymentsVersionsInterface,
+} from '../../models/deployments_versions';
 import { LogReportDeploy } from '../../models/log_report_deploy';
 import { LogReportDownload } from '../../models/log_report_download';
 import { Packages } from '../../models/packages';
@@ -10,7 +13,12 @@ import { PackagesDiff } from '../../models/packages_diff';
 import { PackagesMetrics } from '../../models/packages_metrics';
 import { AppError, NotFound } from '../app-error';
 import { config } from '../config';
-import { DEPLOYMENT_BINARY, DEPLOYMENT_FAILED, DEPLOYMENT_SUCCEEDED } from '../const';
+import {
+    DEPLOYMENT_BINARY,
+    DEPLOYMENT_FAILED,
+    DEPLOYMENT_SUCCEEDED,
+    RELEASE_METHOD_RESTORE,
+} from '../const';
 import { parseVersion, getBlobDownloadUrl } from '../utils/common';
 import { redisClient, sequelize } from '../utils/connections';
 
@@ -72,58 +80,53 @@ class ClientManager {
         });
     }
 
-    updateCheckFromCache(
+    async updateCheckFromCache(
         deploymentKey: string,
         appVersion: string,
         label: string,
         packageHash: string,
-        clientUniqueId: string,
+        _clientUniqueId: string,
         logger: Logger,
     ) {
-        if (!config.common.updateCheckCache || config.common.fullPackageKeys.has(deploymentKey)) {
-            return this.updateCheck(
-                deploymentKey,
-                appVersion,
-                label,
-                packageHash,
-                clientUniqueId,
-                logger,
-            );
+        if (_.isEmpty(deploymentKey) || _.isEmpty(appVersion)) {
+            throw new AppError('please input deploymentKey and appVersion');
         }
-        const redisCacheKey = this.getUpdateCheckCacheKey(
-            deploymentKey,
-            appVersion,
-            label,
-            packageHash,
-        );
-        return redisClient.get(redisCacheKey).then((data) => {
-            if (data) {
-                try {
-                    logger.debug('updateCheckFromCache read from cache');
-                    const obj = JSON.parse(data) as UpdateCheckInfo;
-                    return obj;
-                } catch (e) {
-                    // do nothing
-                }
-            }
-            return this.updateCheck(
-                deploymentKey,
-                appVersion,
-                label,
-                packageHash,
-                clientUniqueId,
-                logger,
-            ).then((rs) => {
-                try {
-                    logger.debug('updateCheckFromCache read from db');
-                    const strRs = JSON.stringify(rs);
-                    redisClient.setEx(redisCacheKey, EXPIRED, strRs);
-                } catch (e) {
-                    // do nothing
-                }
-                return rs;
-            });
+        const dep = await Deployments.findOne({ where: { deployment_key: deploymentKey } });
+        if (!dep) throw new AppError('Not found deployment, check deployment key is right.');
+        const version = parseVersion(appVersion);
+        // 沿用已有范围匹配顺序。先读当前发布号，避免旧包或旧恢复指令被缓存再次下发。
+        const target = await DeploymentsVersions.findOne({
+            where: {
+                deployment_id: dep.id,
+                min_version: { [Op.lte]: version },
+                max_version: { [Op.gt]: version },
+            },
+            order: [
+                ['created_at', 'DESC NULLS LAST'],
+                ['id', 'DESC'],
+            ],
         });
+        const query = () => this.updateCheck(target, deploymentKey, appVersion, label, packageHash);
+        if (
+            !target ||
+            !config.common.updateCheckCache ||
+            config.common.fullPackageKeys.has(deploymentKey)
+        ) {
+            return query();
+        }
+        const prefix = this.getUpdateCheckCacheKey(deploymentKey, appVersion, label, packageHash);
+        const key = `${prefix}:${target.current_package_id}`;
+        const data = await redisClient.get(key);
+        if (data) {
+            try {
+                return JSON.parse(data) as UpdateCheckInfo;
+            } catch {
+                logger.debug('Discarding invalid update check cache entry');
+            }
+        }
+        const result = await query();
+        await redisClient.setEx(key, EXPIRED, JSON.stringify(result));
+        return result;
     }
 
     private getChosenManCacheKey(packageId, rollout, clientUniqueId) {
@@ -168,14 +171,12 @@ class ClientManager {
         });
     }
 
-    // eslint-disable-next-line max-lines-per-function
-    private updateCheck(
+    private async updateCheck(
+        target: DeploymentsVersionsInterface | null,
         deploymentKey: string,
         appVersion: string,
         label: string,
         packageHash: string,
-        clientUniqueId: string,
-        logger: Logger,
     ) {
         const rs: UpdateCheckInfo = {
             packageId: 0,
@@ -194,88 +195,41 @@ class ClientManager {
             shouldRunBinaryVersion: false,
             rollout: 100,
         };
-        if (_.isEmpty(deploymentKey) || _.isEmpty(appVersion)) {
-            return Promise.reject(new AppError('please input deploymentKey and appVersion'));
+        if (!target?.current_package_id) return rs;
+        const pkg = await Packages.findByPk(target.current_package_id);
+        if (!pkg || pkg.deployment_id !== target.deployment_id) return rs;
+        if (pkg.release_method === RELEASE_METHOD_RESTORE) {
+            // 内置 iOS 客户端也可能携带 hash。只有已安装或待启动的 OTA 才有发布号。
+            // 保持 isAvailable=false，旧版 SDK 不会尝试下载无文件的指令。
+            if (typeof label === 'string' && /^v[0-9]+$/.test(label) && packageHash) {
+                rs.shouldRunBinaryVersion = true;
+                rs.isDisabled = false;
+                rs.label = pkg.label;
+                rs.description = pkg.description;
+                rs.targetBinaryRange = target.app_version;
+            }
+            return rs;
         }
-        return Deployments.findOne({ where: { deployment_key: deploymentKey } })
-            .then((dep) => {
-                if (_.isEmpty(dep)) {
-                    throw new AppError('Not found deployment, check deployment key is right.');
-                }
-                const version = parseVersion(appVersion);
-                return DeploymentsVersions.findAll({
-                    where: {
-                        deployment_id: dep.id,
-                        min_version: { [Op.lte]: version },
-                        max_version: { [Op.gt]: version },
-                    },
-                }).then((deploymentsVersionsMore) => {
-                    const item = _.last(_.sortBy(deploymentsVersionsMore, 'created_at'));
-                    logger.debug({
-                        item,
-                    });
-                    return item;
-                });
-            })
-            .then((deploymentsVersions) => {
-                const packageId = _.get(deploymentsVersions, 'current_package_id', 0);
-                if (_.eq(packageId, 0)) {
-                    return undefined;
-                }
-                return Packages.findByPk(packageId)
-                    .then((packages) => {
-                        if (
-                            packages &&
-                            _.eq(packages.deployment_id, deploymentsVersions.deployment_id) &&
-                            !_.eq(packages.package_hash, packageHash)
-                        ) {
-                            rs.packageId = packageId;
-                            rs.targetBinaryRange = deploymentsVersions.app_version;
-                            rs.downloadURL = getBlobDownloadUrl(packages.blob_url);
-                            rs.downloadUrl = rs.downloadURL;
-                            rs.description = _.get(packages, 'description', '');
-                            rs.isAvailable = !_.eq(packages.is_disabled, 1);
-                            rs.isDisabled = !!_.eq(packages.is_disabled, 1);
-                            rs.isMandatory = !!_.eq(packages.is_mandatory, 1);
-                            rs.appVersion = appVersion;
-                            rs.packageHash = _.get(packages, 'package_hash', '');
-                            rs.label = _.get(packages, 'label', '');
-                            rs.packageSize = _.get(packages, 'size', 0);
-                            rs.rollout = _.get(packages, 'rollout', 100);
-                        }
-                        return packages;
-                    })
-                    .then((packages) => {
-                        // 尝试增量更新
-                        if (
-                            packageHash &&
-                            !config.common.fullPackageKeys.has(deploymentKey) &&
-                            !_.isEmpty(packages) &&
-                            !_.eq(_.get(packages, 'package_hash', ''), packageHash)
-                        ) {
-                            return PackagesDiff.findOne({
-                                where: {
-                                    package_id: packages.id,
-                                    diff_against_package_hash: packageHash,
-                                },
-                            }).then((diffPackage) => {
-                                if (!_.isEmpty(diffPackage)) {
-                                    rs.downloadURL = getBlobDownloadUrl(
-                                        _.get(diffPackage, 'diff_blob_url'),
-                                    );
-                                    rs.downloadUrl = getBlobDownloadUrl(
-                                        _.get(diffPackage, 'diff_blob_url'),
-                                    );
-                                    rs.packageSize = _.get(diffPackage, 'diff_size', 0);
-                                }
-                            });
-                        }
-                        return undefined;
-                    });
-            })
-            .then(() => {
-                return rs;
-            });
+        if (pkg.package_hash === packageHash) return rs;
+        rs.packageId = pkg.id;
+        rs.targetBinaryRange = target.app_version;
+        rs.description = pkg.description;
+        rs.isDisabled = pkg.is_disabled === 1;
+        rs.isAvailable = !rs.isDisabled;
+        rs.isMandatory = pkg.is_mandatory === 1;
+        rs.packageHash = pkg.package_hash;
+        rs.label = pkg.label;
+        rs.rollout = pkg.rollout;
+        const diff =
+            packageHash && !config.common.fullPackageKeys.has(deploymentKey)
+                ? await PackagesDiff.findOne({
+                      where: { package_id: pkg.id, diff_against_package_hash: packageHash },
+                  })
+                : null;
+        rs.downloadUrl = getBlobDownloadUrl(diff?.diff_blob_url ?? pkg.blob_url);
+        rs.downloadURL = rs.downloadUrl;
+        rs.packageSize = diff?.diff_size ?? pkg.size;
+        return rs;
     }
 
     private getPackagesInfo(deploymentKey, label) {
@@ -290,7 +244,7 @@ class ClientManager {
                 return Packages.findOne({ where: { deployment_id: dep.id, label } });
             })
             .then((packages) => {
-                if (_.isEmpty(packages)) {
+                if (_.isEmpty(packages) || packages.release_method === RELEASE_METHOD_RESTORE) {
                     throw new AppError('does not found packages');
                 }
                 return packages;
@@ -348,7 +302,12 @@ class ClientManager {
                           where: { deployment_id: deployment.id, label },
                           transaction,
                       });
-            if (!target && status !== DEPLOYMENT_BINARY) throw new NotFound('Package not found');
+            if (
+                status !== DEPLOYMENT_BINARY &&
+                (!target || target.release_method === RELEASE_METHOD_RESTORE)
+            ) {
+                throw new NotFound('Package not found');
+            }
 
             // Anonymous reports can count attempts, but cannot own or transfer an active device.
             let activeId = 0;
